@@ -26,7 +26,10 @@ test("real packaged SDK: signed guests, exact redemption, access checks and retr
     if (unavailable) { res.writeHead(503); res.end(JSON.stringify({ error: { code: "unavailable", message: "Unavailable" } })); return; }
     if (url.pathname === "/v1/access") {
       assert.equal(url.searchParams.get("entitlementKey"), "todo:write");
-      res.end(JSON.stringify({ hasAccess: grants.has(url.searchParams.get("externalUserId")!) }));
+      const hasAccess = grants.has(url.searchParams.get("externalUserId")!);
+      const checkedAt = new Date();
+      res.end(JSON.stringify({ hasAccess, checkedAt: checkedAt.toISOString(),
+        cacheUntil: new Date(checkedAt.getTime() + (hasAccess ? 60_000 : 5_000)).toISOString() }));
     } else if (url.pathname === "/v1/access-codes/redeem") {
       if (body.code !== config.publicCode) {
         res.writeHead(404); res.end(JSON.stringify({ error: { code: "access_code_not_found", message: "Missing" } })); return;
@@ -82,6 +85,29 @@ test("real packaged SDK: signed guests, exact redemption, access checks and retr
   grants.add(redemption.body.externalUserId);
   assert.equal((await call("session", "DELETE")).status, 200);
   assert.equal(grants.size, 0); assert.equal((await call("authorize", "POST")).status, 401);
+});
+
+test("invalid, expired and failed access checks return a service error with the request ID", async t => {
+  const session = createSession();
+  const request = new Request(`${config.origin}/api/demo/authorize`, {
+    method: "POST", headers: { origin: config.origin, cookie: `bm_demo_session=${signSession(session, config.sessionSecret)}` },
+  });
+  let upstream: Response;
+  t.mock.method(globalThis, "fetch", async () => upstream.clone());
+  const handler = createHandler(config, businessmode(config));
+  for (const { id, status, body } of [
+    { id: "missing-timestamps", status: 200, body: { hasAccess: true } },
+    { id: "expired", status: 200, body: {
+      hasAccess: true, checkedAt: "2020-01-01T00:00:00Z", cacheUntil: "2020-01-01T00:01:00Z",
+    } },
+    { id: "rate-limit", status: 429, body: {} },
+    { id: "unavailable", status: 503, body: {} },
+  ]) {
+    upstream = Response.json(body, { status, headers: { "X-Request-Id": id } });
+    const response = await handler(request, ["authorize"]);
+    assert.equal(response.status, 503, id);
+    assert.equal((await response.json()).requestId, id);
+  }
 });
 
 test("absolute expiry, server clock boundaries, signed-cookie tampering and key rotation", async () => {

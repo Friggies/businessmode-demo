@@ -1,4 +1,4 @@
-import { createMachineClient, FRESH_ACCESS_HEADERS, getRequestId } from "@businessmode/sdk";
+import { AccessCheckError, createMachineClient, getRequestId } from "@businessmode/sdk";
 import type { Config } from "./config";
 import type { Assignment } from "./session";
 
@@ -11,14 +11,14 @@ export function businessmode(config: Config) {
   return {
     async hasAccess(sessionId: string, { fresh = false } = {}) {
       try {
-        const { data, error, response } = await client.GET("/access", {
-          params: { query: { externalUserId: externalUserId(sessionId), entitlementKey: config.entitlement } },
+        return await client.hasAccess(externalUserId(sessionId), config.entitlement, {
+          fresh,
           signal: AbortSignal.timeout(8000),
-          ...(fresh ? { headers: FRESH_ACCESS_HEADERS } : {}),
         });
-        if (error !== undefined || !data) throw serviceError(response);
-        return data.hasAccess;
-      } catch (error) { throw asServiceError(error); }
+      } catch (error) {
+        if (error instanceof AccessCheckError) throw serviceError(error.requestId);
+        throw new DemoError(503, "We could not check access. Please try again.");
+      }
     },
     async redeem(sessionId: string, code: string): Promise<Assignment> {
       try {
@@ -31,7 +31,7 @@ export function businessmode(config: Config) {
           if ([400, 404, 409].includes(response.status)) {
             throw new DemoError(response.status, "This code could not grant access. Check the code or try the demo code.", getRequestId(response));
           }
-          throw serviceError(response);
+          throw serviceError(getRequestId(response));
         }
         return { session: sessionId, license: data.licenseId, assignment: data.assignmentId };
       } catch (error) {
@@ -45,7 +45,7 @@ export function businessmode(config: Config) {
         params: { path: { licenseId: value.license, assignmentId: value.assignment } },
         signal: AbortSignal.timeout(3000),
       });
-      if (error !== undefined && response.status !== 404) throw serviceError(response);
+      if (error !== undefined && response.status !== 404) throw serviceError(getRequestId(response));
     },
   };
 }
@@ -53,9 +53,6 @@ export function businessmode(config: Config) {
 export type AccessService = ReturnType<typeof businessmode>;
 export function externalUserId(sessionId: string) { return `todo_demo:${sessionId}`; }
 
-function serviceError(response: Response) {
-  return new DemoError(503, "BusinessMode is temporarily unavailable. Please try again.", getRequestId(response));
-}
-function asServiceError(error: unknown) {
-  return error instanceof DemoError ? error : new DemoError(503, "We could not check access. Please try again.");
+function serviceError(requestId: string | null) {
+  return new DemoError(503, "BusinessMode is temporarily unavailable. Please try again.", requestId);
 }

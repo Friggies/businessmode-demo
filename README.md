@@ -2,8 +2,8 @@
 
 A public, database-free reference app: start a guest session, redeem a real
 BusinessMode access code, and edit a small to-do list stored in your browser.
-The server installs `@businessmode/sdk@0.1.0-preview.3` from the public npm registry. There is no simulated
-access mode in the deployed app.
+The server installs `@businessmode/sdk@0.1.0-preview.4` from the public npm registry.
+The deployed app always checks access through BusinessMode.
 
 ## Try the hosted demo
 
@@ -134,18 +134,20 @@ const externalUserId = "your-app-user-id";
 const redemption = await businessmode.POST("/access-codes/redeem", {
   body: { code: submittedCode, externalUserId },
 });
-if (redemption.error !== undefined) throw new Error("Redemption failed");
+if (redemption.error !== undefined || !redemption.data) throw new Error("Redemption failed");
 
-const access = await businessmode.GET("/access", {
-  params: { query: { externalUserId, entitlementKey: "todo:write" } },
+const allowed = await businessmode.hasAccess(externalUserId, "todo:write", {
+  signal: AbortSignal.timeout(8000),
 });
-if (access.error !== undefined || !access.data?.hasAccess) {
-  throw new Error("Access denied");
-}
+if (!allowed) throw new Error("Access denied");
 // Perform your protected server operation here.
 ```
 
-HTTP failures return `error`; transport failures throw. Neither grants access.
+The redemption call returns `error` on HTTP failure. The `hasAccess` helper
+returns `false` for a denial and throws `AccessCheckError` for a failed HTTP
+check or an invalid or expired decision. Transport failures also throw.
+Only a `true` result allows an edit.
+
 Promo strings retain exact case and whitespace. No automatic mutation retry is
 performed: after an uncertain redemption, retry the same code in the same guest
 session. BusinessMode makes that pair domain-idempotent.
@@ -193,18 +195,17 @@ sensitive product access.
 
 ## SDK release and default cache
 
-The dependency is pinned to the public `@businessmode/sdk@0.1.0-preview.3` npm
+The dependency is pinned to the public `@businessmode/sdk@0.1.0-preview.4` npm
 release. `npm ci` verifies the registry archive against `package-lock.json`;
 there is no vendored SDK or private workspace dependency. See
 [third-party notices](THIRD_PARTY_NOTICES.md) for its license and integrity.
 Initial support is server-side ESM on Node 24/26.
 
-Preview.3 updates the Enterprise billing and Workspace resource-policy types.
-The demo uses the same runtime client and needs no new environment variables or
-provisioning changes. Workspace quota/rate failures (HTTP 429) and accounting
-outages (HTTP 503) are service errors, not entitlement denials; they never grant
-access or extend an expired cached approval. Recovery remains a visitor-initiated
-retry, with no automatic SDK retry.
+The demo uses the machine client's `hasAccess` helper introduced in preview.4.
+It needs no new environment variables or provisioning changes. If a check fails,
+including an upstream HTTP 429 or 503, the demo returns HTTP 503 with the
+BusinessMode request ID when available. Only a valid denial returns HTTP 403
+from the entitlement check. The SDK does not retry automatically.
 
 `lib/runtime.ts` reuses one machine client per server process. The SDK caches
 approvals for at most 60 seconds and denials for at most five seconds, shortened
@@ -213,8 +214,9 @@ Redemption and release through the same client invalidate its cached decisions.
 Changes from another server, the dashboard or cleanup can take up to a minute
 to appear. Guest session expiry is still checked on every request.
 
-For an operation requiring fresh access, pass `headers: FRESH_ACCESS_HEADERS`
-(imported from `@businessmode/sdk`) to `client.GET("/access", ...)`. The demo's
+For an immediate check, call
+`businessmode.hasAccess(externalUserId, "todo:write", { fresh: true })`.
+This clears the client's decision cache and checks with the API. The demo's
 server wrapper also supports `hasAccess(sessionId, { fresh: true })`.
 `accessCache: false` disables the decision cache for a client. HTTP responses
 remain `no-store`; never add browser or CDN caching to authenticated decisions.

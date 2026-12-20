@@ -2,7 +2,7 @@
 
 A public, database-free reference app: start a guest session, redeem a real
 BusinessMode access code, and edit a small to-do list stored in your browser.
-The server installs `@businessmode/sdk@0.1.0-preview.4` from the public npm registry.
+The server installs `@businessmode/sdk@0.1.0-preview.5` from the public npm registry.
 The deployed app always checks access through BusinessMode.
 
 ## Try the hosted demo
@@ -195,17 +195,19 @@ sensitive product access.
 
 ## SDK release and default cache
 
-The dependency is pinned to the public `@businessmode/sdk@0.1.0-preview.4` npm
+The dependency is pinned to the public `@businessmode/sdk@0.1.0-preview.5` npm
 release. `npm ci` verifies the registry archive against `package-lock.json`;
 there is no vendored SDK or private workspace dependency. See
 [third-party notices](THIRD_PARTY_NOTICES.md) for its license and integrity.
 Initial support is server-side ESM on Node 24/26.
 
-The demo uses the machine client's `hasAccess` helper introduced in preview.4.
-It needs no new environment variables or provisioning changes. If a check fails,
-including an upstream HTTP 429 or 503, the demo returns HTTP 503 with the
-BusinessMode request ID when available. Only a valid denial returns HTTP 403
-from the entitlement check. The SDK does not retry automatically.
+Preview.5 updates the generated types for licenses, audit events and webhooks.
+The machine client's `hasAccess` helper is unchanged, so the demo needs no
+configuration changes.
+
+If a check fails, including an upstream HTTP 429 or 503, the demo returns
+HTTP 503 with the BusinessMode request ID when available. Only a valid denial
+returns HTTP 403 from the entitlement check. The SDK does not retry automatically.
 
 `lib/runtime.ts` reuses one machine client per server process. The SDK caches
 approvals for at most 60 seconds and denials for at most five seconds, shortened

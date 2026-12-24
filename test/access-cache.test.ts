@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { businessmode, externalUserId } from "../lib/businessmode";
+import { testApiKey } from "./fixtures";
 
 test("published SDK caches decisions, honors fresh checks and expiry, and invalidates after mutations", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-11T08:00:00Z") });
@@ -27,13 +28,13 @@ test("published SDK caches decisions, honors fresh checks and expiry, and invali
       response.end(JSON.stringify({ licenseId: "license", assignmentId: body.externalUserId }));
     } else if (request.method === "DELETE") {
       grants.delete(decodeURIComponent(url.pathname.split("/").at(-1)!));
-      response.end("{}");
+      response.writeHead(204).end();
     } else { response.writeHead(404); response.end("{}"); }
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
   const address = server.address(); assert(address && typeof address !== "string");
-  const config = { apiUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "local-test-key",
+  const config = { apiUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: testApiKey,
     entitlement: "todo:write", origin: "http://localhost:3000", sessionSecret: "11".repeat(32), publicCode: "DEMO" };
   const access = businessmode(config);
 

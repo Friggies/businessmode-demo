@@ -7,8 +7,9 @@ import { createHandler } from "../lib/handler";
 import { createSession, readSession, signSession } from "../lib/session";
 import { loadTasks, saveTasks, TASK_STORAGE_KEY } from "../lib/browser-tasks";
 import { sampleTasks } from "../lib/types";
+import { testApiKey } from "./fixtures";
 
-const config: Config = { apiUrl: "http://localhost:4010/v1", apiKey: "test-machine-key", entitlement: "todo:write",
+const config: Config = { apiUrl: "http://localhost:4010/v1", apiKey: testApiKey, entitlement: "todo:write",
   origin: "http://localhost:3000", sessionSecret: "11".repeat(32), publicCode: "  Try_Access  " };
 
 test("real packaged SDK: signed guests, exact redemption, access checks and retryable reset across instances", async t => {
@@ -16,7 +17,7 @@ test("real packaged SDK: signed guests, exact redemption, access checks and retr
   const received: { method: string; path: string; body: Record<string, string> }[] = [];
   let unavailable = false;
   const server = createServer(async (req, res) => {
-    assert.equal(req.headers.authorization, "Bearer test-machine-key");
+    assert.equal(req.headers.authorization, `Bearer ${config.apiKey}`);
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString() || "{}");
@@ -38,7 +39,7 @@ test("real packaged SDK: signed guests, exact redemption, access checks and retr
       res.end(JSON.stringify({ accessCodeId: "code-1", assignmentId: body.externalUserId, externalUserId: body.externalUserId,
         licenseId: "license-1", redeemedAt: new Date().toISOString(), redemptionId: "redemption-1" }));
     } else if (req.method === "DELETE") {
-      grants.delete(decodeURIComponent(url.pathname.split("/").at(-1)!)); res.end("{}");
+      grants.delete(decodeURIComponent(url.pathname.split("/").at(-1)!)); res.writeHead(204).end();
     } else { res.writeHead(404); res.end("{}"); }
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -85,6 +86,25 @@ test("real packaged SDK: signed guests, exact redemption, access checks and retr
   grants.add(redemption.body.externalUserId);
   assert.equal((await call("session", "DELETE")).status, 200);
   assert.equal(grants.size, 0); assert.equal((await call("authorize", "POST")).status, 401);
+});
+
+test("SDK member errors preserve request IDs and allow retrying an already released seat", async t => {
+  let status = 429;
+  t.mock.method(globalThis, "fetch", async () => Response.json({}, {
+    status, headers: { "X-Request-Id": "member-request" },
+  }));
+  const access = businessmode(config);
+  for (status of [400, 404, 409, 429, 500]) {
+    await assert.rejects(access.redeem("guest", "CODE"), {
+      status: status === 500 ? 503 : status, requestId: "member-request",
+    });
+  }
+
+  const seat = { session: "guest", license: "license", assignment: "assignment" };
+  status = 503;
+  await assert.rejects(access.release(seat), { status: 503, requestId: "member-request" });
+  status = 404;
+  await access.release(seat);
 });
 
 test("invalid, expired and failed access checks return a service error with the request ID", async t => {
@@ -135,7 +155,7 @@ test("absolute expiry, server clock boundaries, signed-cookie tampering and key 
 
 test("configuration and JSON bounds reject malformed data without changing promo strings", async () => {
   assert.equal(readConfig({}), null);
-  const env = { BUSINESSMODE_API_URL: config.apiUrl, BUSINESSMODE_API_KEY: "test", DEMO_ORIGIN: config.origin, DEMO_SESSION_SECRET: config.sessionSecret };
+  const env = { BUSINESSMODE_API_URL: config.apiUrl, BUSINESSMODE_API_KEY: testApiKey, DEMO_ORIGIN: config.origin, DEMO_SESSION_SECRET: config.sessionSecret };
   assert.equal(readConfig(env)!.entitlement, "todo:write");
   assert.throws(() => readConfig({ ...env, BUSINESSMODE_API_URL: "http://api.example.com/v1" }));
   assert.throws(() => readConfig({ ...env, DEMO_ORIGIN: "https://demo.example.com/path" }));

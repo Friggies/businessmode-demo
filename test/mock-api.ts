@@ -1,13 +1,14 @@
 // Test process only. Production routes always use the configured BusinessMode API.
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
+import { testApiKey } from "./fixtures";
 
 const assignments = new Map<string, string>();
 createServer(async (request, response) => {
   response.setHeader("Content-Type", "application/json");
   const url = new URL(request.url!, "http://127.0.0.1:4010");
   if (url.pathname === "/health") { response.end("{}"); return; }
-  if (request.headers.authorization !== "Bearer local-test-key") { response.writeHead(401); response.end("{}"); return; }
+  if (request.headers.authorization !== `Bearer ${testApiKey}`) { response.writeHead(401); response.end("{}"); return; }
   if (url.pathname === "/v1/access") {
     const hasAccess = assignments.has(url.searchParams.get("externalUserId")!);
     const checkedAt = new Date();
@@ -30,7 +31,7 @@ createServer(async (request, response) => {
     for (const [user, assignment] of assignments) {
       if (assignment === url.pathname.split("/").at(-1)) assignments.delete(user);
     }
-    response.end("{}"); return;
+    response.writeHead(204).end(); return;
   }
   response.writeHead(404); response.end("{}");
 }).listen(4010, "127.0.0.1", () => console.log("Local test API listening on 4010"));

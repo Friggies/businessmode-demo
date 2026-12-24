@@ -2,7 +2,7 @@
 
 A public, database-free reference app: start a guest session, redeem a real
 BusinessMode access code, and edit a small to-do list stored in your browser.
-The server installs `@businessmode/sdk@0.1.0-preview.5` from the public npm registry.
+The server installs `@businessmode/sdk@0.1.0-preview.6` from the public npm registry.
 The deployed app always checks access through BusinessMode.
 
 ## Try the hosted demo
@@ -68,7 +68,7 @@ Use a **dedicated demo Project**, separate from customer data:
 | Variable | Purpose |
 | --- | --- |
 | `BUSINESSMODE_API_URL` | API URL ending in `/v1`; staging example is in `.env.example` |
-| `BUSINESSMODE_API_KEY` | Dedicated Project's machine API key; server secret |
+| `BUSINESSMODE_API_KEY` | Dedicated Project’s server key (`bm_sk_` prefix), kept secret |
 | `BUSINESSMODE_ENTITLEMENT_KEY` | Defaults to `todo:write` |
 | `DEMO_ORIGIN` | Exact public origin; hosted demo: `https://demo.businessmode.io` |
 | `DEMO_SESSION_SECRET` | Server secret: 32 random bytes encoded as 64 hex characters |
@@ -131,21 +131,22 @@ const businessmode = createMachineClient({
 
 // Derive from YOUR authenticated server session, never a client-supplied ID.
 const externalUserId = "your-app-user-id";
-const redemption = await businessmode.POST("/access-codes/redeem", {
-  body: { code: submittedCode, externalUserId },
+const { licenseId, assignmentId } = await businessmode.redeemAccessCode({
+  code: submittedCode, externalUserId,
 });
-if (redemption.error !== undefined || !redemption.data) throw new Error("Redemption failed");
 
-const allowed = await businessmode.hasAccess(externalUserId, "todo:write", {
-  signal: AbortSignal.timeout(8000),
-});
-if (!allowed) throw new Error("Access denied");
-// Perform your protected server operation here.
+if (await businessmode.hasAccess(externalUserId, "todo:write")) {
+  // Perform your protected server operation here.
+}
+
+// Later, when the guest resets the demo, use the saved IDs.
+await businessmode.releaseSeat({ licenseId, assignmentId });
 ```
 
-The redemption call returns `error` on HTTP failure. The `hasAccess` helper
-returns `false` for a denial and throws `AccessCheckError` for a failed HTTP
-check or an invalid or expired decision. Transport failures also throw.
+Redemption and release throw `MemberRequestError` on HTTP failure. The
+`hasAccess` helper returns `false` for a denial and throws `AccessCheckError`
+for a failed HTTP check or an invalid or expired decision. Both errors include
+the HTTP status and the request ID when available. Transport failures also throw.
 Only a `true` result allows an edit.
 
 Promo strings retain exact case and whitespace. No automatic mutation retry is
@@ -195,15 +196,17 @@ sensitive product access.
 
 ## SDK release and default cache
 
-The dependency is pinned to the public `@businessmode/sdk@0.1.0-preview.5` npm
+The dependency is pinned to the public `@businessmode/sdk@0.1.0-preview.6` npm
 release. `npm ci` verifies the registry archive against `package-lock.json`;
 there is no vendored SDK or private workspace dependency. See
 [third-party notices](THIRD_PARTY_NOTICES.md) for its license and integrity.
 Initial support is server-side ESM on Node 24/26.
 
-Preview.5 updates the generated types for licenses, audit events and webhooks.
-The machine client's `hasAccess` helper is unchanged, so the demo needs no
-configuration changes.
+Preview.6 replaces generic HTTP methods with `redeemAccessCode` and
+`releaseSeat`. The client validates the server key and defaults to production,
+so the demo explicitly passes `BUSINESSMODE_API_URL` to target staging.
+The SDK has a ten-second deadline. The demo uses shorter timeouts of eight
+seconds for checks and redemption and three seconds per release.
 
 If a check fails, including an upstream HTTP 429 or 503, the demo returns
 HTTP 503 with the BusinessMode request ID when available. Only a valid denial

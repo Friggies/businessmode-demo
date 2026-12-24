@@ -1,4 +1,4 @@
-import { AccessCheckError, createMachineClient, getRequestId } from "@businessmode/sdk";
+import { AccessCheckError, createMachineClient, MemberRequestError } from "@businessmode/sdk";
 import type { Config } from "./config";
 import type { Assignment } from "./session";
 
@@ -22,30 +22,34 @@ export function businessmode(config: Config) {
     },
     async redeem(sessionId: string, code: string): Promise<Assignment> {
       try {
-        const { data, error, response } = await client.POST("/access-codes/redeem", {
-          body: { code, externalUserId: externalUserId(sessionId) },
-          signal: AbortSignal.timeout(8000),
-        });
-        if (error !== undefined || !data) {
-          if (response.status === 429) throw new DemoError(429, "Too many attempts. Please wait a minute.", getRequestId(response));
-          if ([400, 404, 409].includes(response.status)) {
-            throw new DemoError(response.status, "This code could not grant access. Check the code or try the demo code.", getRequestId(response));
-          }
-          throw serviceError(getRequestId(response));
-        }
-        return { session: sessionId, license: data.licenseId, assignment: data.assignmentId };
+        const { licenseId, assignmentId } = await client.redeemAccessCode(
+          { code, externalUserId: externalUserId(sessionId) },
+          { signal: AbortSignal.timeout(8000) },
+        );
+        return { session: sessionId, license: licenseId, assignment: assignmentId };
       } catch (error) {
-        if (error instanceof DemoError) throw error;
+        if (error instanceof MemberRequestError) {
+          const { status, requestId } = error;
+          if (status === 429) throw new DemoError(429, "Too many attempts. Please wait a minute.", requestId);
+          if ([400, 404, 409].includes(status)) {
+            throw new DemoError(status, "This code could not grant access. Check the code or try the demo code.", requestId);
+          }
+          throw serviceError(requestId);
+        }
         // No automatic mutation retry. Retrying the same code and guest is domain-idempotent.
         throw new DemoError(503, "We could not confirm redemption. Retry the same code in this session.");
       }
     },
     async release(value: Assignment) {
-      const { error, response } = await client.DELETE("/licenses/{licenseId}/assignments/{assignmentId}", {
-        params: { path: { licenseId: value.license, assignmentId: value.assignment } },
-        signal: AbortSignal.timeout(3000),
-      });
-      if (error !== undefined && response.status !== 404) throw serviceError(getRequestId(response));
+      try {
+        await client.releaseSeat(
+          { licenseId: value.license, assignmentId: value.assignment },
+          { signal: AbortSignal.timeout(3000) },
+        );
+      } catch (error) {
+        if (!(error instanceof MemberRequestError)) throw error;
+        if (error.status !== 404) throw serviceError(error.requestId);
+      }
     },
   };
 }

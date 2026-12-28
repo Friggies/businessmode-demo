@@ -1,9 +1,9 @@
 // Test process only. Production routes always use the configured BusinessMode API.
 import { createServer } from "node:http";
-import { randomUUID } from "node:crypto";
-import { testApiKey } from "./fixtures";
+import { redemptionFixture, testApiKey } from "./fixtures";
 
-const assignments = new Map<string, string>();
+const assignments = new Set<string>();
+const seats = redemptionFixture();
 createServer(async (request, response) => {
   response.setHeader("Content-Type", "application/json");
   const url = new URL(request.url!, "http://127.0.0.1:4010");
@@ -22,15 +22,11 @@ createServer(async (request, response) => {
     if (body.code !== "TRY_BUSINESSMODE") {
       response.writeHead(404); response.end(JSON.stringify({ error: { code: "access_code_not_found", message: "Code not found" } })); return;
     }
-    const assignmentId = assignments.get(body.externalUserId) || randomUUID();
-    assignments.set(body.externalUserId, assignmentId);
-    response.end(JSON.stringify({ accessCodeId: "demo-code", assignmentId, externalUserId: body.externalUserId,
-      licenseId: "demo-license", redemptionId: "demo-redemption", redeemedAt: new Date().toISOString() })); return;
+    assignments.add(body.externalUserId);
+    response.end(JSON.stringify(seats.redeem(body.externalUserId))); return;
   }
-  if (url.pathname.startsWith("/v1/licenses/demo-license/assignments/") && request.method === "DELETE") {
-    for (const [user, assignment] of assignments) {
-      if (assignment === url.pathname.split("/").at(-1)) assignments.delete(user);
-    }
+  if (request.method === "DELETE" && url.pathname.startsWith("/v1/licenses/")) {
+    assignments.delete(seats.userForRelease(url.pathname));
     response.writeHead(204).end(); return;
   }
   response.writeHead(404); response.end("{}");

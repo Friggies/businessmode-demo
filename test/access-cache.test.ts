@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { businessmode, externalUserId } from "../lib/businessmode";
-import { testApiKey } from "./fixtures";
+import { redemptionFixture, testApiKey } from "./fixtures";
 
 test("published SDK caches decisions, honors fresh checks and expiry, and invalidates after mutations", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-11-11T08:00:00Z") });
   t.mock.method(performance, "now", () => Date.now());
   const grants = new Set<string>();
+  const seats = redemptionFixture();
   let checks = 0;
   let unavailable = false;
   const server = createServer(async (request, response) => {
@@ -25,9 +26,9 @@ test("published SDK caches decisions, honors fresh checks and expiry, and invali
       for await (const chunk of request) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString());
       grants.add(body.externalUserId);
-      response.end(JSON.stringify({ licenseId: "license", assignmentId: body.externalUserId }));
+      response.end(JSON.stringify(seats.redeem(body.externalUserId)));
     } else if (request.method === "DELETE") {
-      grants.delete(decodeURIComponent(url.pathname.split("/").at(-1)!));
+      grants.delete(seats.userForRelease(url.pathname));
       response.writeHead(204).end();
     } else { response.writeHead(404); response.end("{}"); }
   });

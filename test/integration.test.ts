@@ -7,13 +7,14 @@ import { createHandler } from "../lib/handler";
 import { createSession, readSession, signSession } from "../lib/session";
 import { loadTasks, saveTasks, TASK_STORAGE_KEY } from "../lib/browser-tasks";
 import { sampleTasks } from "../lib/types";
-import { testApiKey } from "./fixtures";
+import { redemptionFixture, testApiKey, testOrganizationId } from "./fixtures";
 
 const config: Config = { apiUrl: "http://localhost:4010/v1", apiKey: testApiKey, entitlement: "todo:write",
   origin: "http://localhost:3000", sessionSecret: "11".repeat(32), publicCode: "  Try_Access  " };
 
 test("real packaged SDK: signed guests, exact redemption, access checks and retryable reset across instances", async t => {
   const grants = new Set<string>();
+  const seats = redemptionFixture();
   const received: { method: string; path: string; body: Record<string, string> }[] = [];
   let unavailable = false;
   const server = createServer(async (req, res) => {
@@ -36,10 +37,10 @@ test("real packaged SDK: signed guests, exact redemption, access checks and retr
         res.writeHead(404); res.end(JSON.stringify({ error: { code: "access_code_not_found", message: "Missing" } })); return;
       }
       grants.add(body.externalUserId);
-      res.end(JSON.stringify({ accessCodeId: "code-1", assignmentId: body.externalUserId, externalUserId: body.externalUserId,
-        licenseId: "license-1", redeemedAt: new Date().toISOString(), redemptionId: "redemption-1" }));
+      res.end(JSON.stringify(seats.redeem(body.externalUserId)));
     } else if (req.method === "DELETE") {
-      grants.delete(decodeURIComponent(url.pathname.split("/").at(-1)!)); res.writeHead(204).end();
+      grants.delete(seats.userForRelease(url.pathname));
+      res.writeHead(204).end();
     } else { res.writeHead(404); res.end("{}"); }
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -69,6 +70,8 @@ test("real packaged SDK: signed guests, exact redemption, access checks and retr
   assert.equal((await call("authorize", "POST", undefined, cookie + "tampered")).status, 401);
   const redeemed = await call("redeem", "POST", { code: config.publicCode, externalUserId: "attacker-chosen-id" });
   assert.equal(redeemed.status, 200); assert.equal((await redeemed.json()).hasAccess, true);
+  assert.equal(received.some(r => r.path.endsWith("/members/identify")), false);
+  assert.ok(!JSON.stringify(readSession(cookie.split("=")[1], config.sessionSecret)).includes(testOrganizationId));
   const redemption = received.findLast(r => r.path.endsWith("redeem"))!;
   assert.equal(redemption.body.code, config.publicCode, "preserve exact whitespace and case");
   assert.match(redemption.body.externalUserId, /^todo_demo:[a-f0-9-]{36}$/);

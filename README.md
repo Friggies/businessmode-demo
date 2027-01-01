@@ -2,7 +2,7 @@
 
 A public, database-free reference app: start a guest session, redeem a real
 BusinessMode access code, and edit a small to-do list stored in your browser.
-The server installs `@businessmode/sdk@0.1.0-preview.6` from the public npm registry.
+The server installs `@businessmode/sdk@0.1.0-preview.7` from the public npm registry.
 The deployed app always checks access through BusinessMode.
 
 ## Try the hosted demo
@@ -196,7 +196,7 @@ sensitive product access.
 
 ## SDK release and default cache
 
-The dependency is pinned to the public `@businessmode/sdk@0.1.0-preview.6` npm
+The dependency is pinned to the public `@businessmode/sdk@0.1.0-preview.7` npm
 release. `npm ci` verifies the registry archive against `package-lock.json`;
 there is no vendored SDK or private workspace dependency. See
 [third-party notices](THIRD_PARTY_NOTICES.md) for its license and integrity.
